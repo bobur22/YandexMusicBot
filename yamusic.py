@@ -5,8 +5,15 @@ import config
 
 from yandex_music import Client, Track as YMTrack
 
-client = Client(config.YAM_TOKEN).init()
+# print(f"Using Yandex Music Token: {config.YAM_TOKEN}")
+# client = Client(config.YAM_TOKEN).init()
 
+# try:
+#     client = Client(config.YAM_TOKEN).init()
+# except Exception as e:
+#     print(f"Failed to authenticate with Yandex Music API: {e}")
+
+client = Client(config.YAM_TOKEN).init()
 
 @dataclass
 class Track:

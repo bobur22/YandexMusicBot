@@ -7,8 +7,8 @@ import db
 import yamusic
 import config
 
-
-from aiogram import Bot, Dispatcher
+from aiogram.utils.keyboard import InlineKeyboardBuilder
+from aiogram import Bot, Dispatcher,F, types
 from aiogram.types import (
     FSInputFile,
     InlineQuery,
@@ -16,6 +16,7 @@ from aiogram.types import (
     ChosenInlineResult,
     InlineQueryResultAudio,
     URLInputFile,
+    InlineKeyboardButton,
 )
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from aiogram.types import InputMediaAudio
@@ -28,7 +29,6 @@ logging.basicConfig(level=logging.DEBUG)
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
 result_ids = {}  # Hash array Result_ID => Track_Id
-
 
 def get_loading_markup(track_id: str | int):
     return InlineKeyboardMarkup(
@@ -47,11 +47,12 @@ def ymtrack_as_inline_result(
     result_id = (
         result_id or hashlib.md5(str(track.yandex_track_id).encode()).hexdigest()
     )
+    # print(result_id)
     result_ids[result_id] = track.yandex_track_id
     return InlineQueryResultAudio(
         id=result_id,
         # getting actual download link is slow and hurts the UX, so a placeholder is used
-        audio_url="https://cs12.spac.me/f/022155028048118178004245225041194015065048227225162088184137/1651935767/90406904/0/912c9cca2ba0f5da4d0df7cb4f7483ea/placeholder-spcs.me.mp3#asdasd",
+        audio_url=track.cover_url,
         title=track.title,
         performer=track.artists,
         audio_duration=track.duration,
@@ -59,36 +60,86 @@ def ymtrack_as_inline_result(
         reply_markup=get_loading_markup(track.yandex_track_id),
     )
 
+# @dp.message()
+# async def handle_unmatched(message: Message):
+#     await message.reply("Sorry, I don't understand this type of message.")
+
+
+@dp.message(Command(commands="start"))
+async def start_tb(message: Message):
+    await message.reply("Hello, what you want to listen ?")
 
 @dp.message(Command(commands="upload_placeholder"))
 async def upload_placeholder(message: Message):
     result = await message.reply_audio(FSInputFile("./tagmp3_crank-2.mp3"))
     await message.reply(result.audio.file_id)
 
+# @dp.message()
+# async def handle_unmatched(message: Message):
+#     logging.info(f"Received message: {message.text}")
+#     await message.reply("Sorry, I don't understand this message.")
+
+@dp.message()
+async def handle_message(message: Message):
+    items = []
+    query = message.text
+
+    try:
+        result = yamusic.search(query=query)
+        items = [ymtrack_as_inline_result(track) for track in result[:10]]
+    except Exception as e:
+        logging.error(f"Search failed: {e}")
+
+    print(items)
+    text = f'{query} Qidiruv natijalari: \n'
+    num = 1
+    keyboard = []
+    for i in items:
+        text += f'{num}.{i.title} {i.performer} {i.audio_duration} \n'
+        keyboard.append(InlineKeyboardButton(text=str(num), callback_data=f'music_{i.id}'))
+        num += 1
+
+    keyboard_builder = InlineKeyboardBuilder()
+    keyboard_builder.row(*keyboard, width=5)  # Har bir qatorda 5 ta tugma bo'lishi uchun width=5
+    inline_keyboard = keyboard_builder.as_markup()
+    await message.answer(text,reply_markup=inline_keyboard)
+
+@dp.callback_query(lambda c: c.data.startswith("music_"))
+async def process_callback(callback_query: types.CallbackQuery):
+    music_id = callback_query.data.split("_")[1]  # music_X dan X ni ajratib olish
+    await callback_query.message.answer(f"{yamusic.get_track_data(track_id=music_id)}")
+    await callback_query.answer()  # Callbackni yopish
 
 @dp.inline_query()
 async def inline_search_audio(inline_query: InlineQuery):
+    logging.info(f"Inline query received: {inline_query.query}")
     items = []
     query = inline_query.query
 
     if not query:
-        pass
-    elif query.startswith("https://"):
-        # single-result mode
+        return await bot.answer_inline_query(inline_query.id, results=items, cache_time=5)
+
+    if query.startswith("https://"):
         yandex_match = re.match(
             r"https://music.yandex.(ru|by|kz|com)/album/(\d+)/track/(\d+)", query
         )
         if yandex_match:
-            album_id, track_id = yandex_match.group(2), yandex_match.group(3)
-            full_id = f"{track_id}:{album_id}"
-            track = yamusic.get_track_data(full_id)
-            items.append(ymtrack_as_inline_result(track))
+            try:
+                album_id, track_id = yandex_match.group(2), yandex_match.group(3)
+                full_id = f"{track_id}:{album_id}"
+                track = yamusic.get_track_data(full_id)
+                items.append(ymtrack_as_inline_result(track))
+            except Exception as e:
+                logging.error(f"Error fetching track: {e}")
     else:
-        result = yamusic.search(query=query)
-
-        items = [ymtrack_as_inline_result(track) for track in result[:20]]
+        try:
+            result = yamusic.search(query=query)
+            items = [ymtrack_as_inline_result(track) for track in result[:20]]
+        except Exception as e:
+            logging.error(f"Search failed: {e}")
 
     await bot.answer_inline_query(inline_query.id, results=items, cache_time=5)
+
 
 
 @dp.chosen_inline_result()
@@ -143,4 +194,8 @@ async def main() -> None:
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, stream=sys.stdout)
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except (KeyboardInterrupt, SystemExit):
+        logging.info("Bot stopped!")
+
